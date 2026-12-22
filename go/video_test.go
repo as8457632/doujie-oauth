@@ -567,16 +567,16 @@ func conversationVideoResponse(conversationID string, videoURL string) []byte {
 			},
 		}},
 	}
-	messageContent := mustJSON([]any{map[string]any{
+	messageContent := string(mustJSON([]any{map[string]any{
 		"block_type": 10084,
-		"content":    mustJSON(blockContent),
-	}})
+		"content":    string(mustJSON(blockContent)),
+	}}))
 	raw, _ := json.Marshal(map[string]any{
 		"code": 0,
 		"data": map[string]any{
 			"conversation_id": conversationID,
 			"message_map": map[string]any{
-				"group": []any{map[string]any{"index": 12, "content": string(messageContent)}},
+				"group": []any{map[string]any{"index": 12, "content": messageContent}},
 			},
 		},
 	})
