@@ -462,6 +462,88 @@ func TestExecuteVideoSendsConfirmationTurn(t *testing.T) {
 	}
 }
 
+func TestExecuteVideoFastAttachesFirstFrame(t *testing.T) {
+	if err := configure(nil); err != nil {
+		t.Fatal(err)
+	}
+	const imageData = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAADCAIAAAA2iEnWAAAAD0lEQVR4nGNg+M8AQigUAD7WBfvYlYOaAAAAAElFTkSuQmCC"
+	sender := &sequenceSender{responses: []pluginapi.HTTPResponse{
+		{StatusCode: http.StatusOK, Body: []byte(`{"code":0,"data":{"remain_count":9,"has_generating_task":false}}`)},
+		videoSkillPackResponse(),
+		{StatusCode: http.StatusOK, Body: []byte(`{"code":0,"data":{"uri":"tos/first-frame"}}`)},
+		{StatusCode: http.StatusOK, Body: []byte(`{"code":0,"data":{"file_urls":[{"uri":"tos/first-frame","main_url":"https://cdn.example/first-frame.png"}]}}`)},
+		{StatusCode: http.StatusOK, Body: agentSSE(agentVideoEvent("task_fast", "https://cdn.example/fast.mp4", "https://cdn.example/cover.jpg"))},
+		{StatusCode: http.StatusOK, Body: []byte(`{"code":0,"data":{"remain_count":8,"has_generating_task":false}}`)},
+	}}
+	req := pluginapi.ExecutorRequest{
+		Model:  "seedance-2.0-fast",
+		Format: "openai",
+		Payload: []byte(`{"model":"seedance-2.0-fast","confirm":true,"ratio":"16:9","seconds":4,"messages":[{"role":"user","content":[{"type":"text","text":"a walking hero"},{"type":"image_url","image_url":{"url":"` + imageData + `"}}]}]}`),
+		StorageJSON: videoCredentialJSON(t),
+	}
+	resp, err := executeVideo(req, sender)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(resp.Payload), "https://cdn.example/fast.mp4") || len(sender.requests) != 6 {
+		t.Fatalf("response=%s requests=%#v", resp.Payload, sender.requests)
+	}
+	if resp.Metadata["upstream_model"] != "seedance-2.0-fast" {
+		t.Fatalf("upstream model = %v", resp.Metadata["upstream_model"])
+	}
+	upload := sender.requests[2]
+	if !strings.Contains(upload.URL, "/samantha/pages/upload_image") || !strings.HasPrefix(upload.Headers.Get("Content-Type"), "multipart/form-data; boundary=") {
+		t.Fatalf("upload request = %#v", upload)
+	}
+	resolve := sender.requests[3]
+	if !strings.Contains(resolve.URL, "/alice/message/get_file_url") || !strings.Contains(string(resolve.Body), `"uris":["tos/first-frame"]`) {
+		t.Fatalf("resolve request = %#v body=%s", resolve, resolve.Body)
+	}
+	var submitted map[string]any
+	if err := json.Unmarshal(sender.requests[4].Body, &submitted); err != nil {
+		t.Fatal(err)
+	}
+	message := mapValue(submitted["messages"].([]any)[0])
+	blocks := message["content_block"].([]any)
+	if len(blocks) != 2 {
+		t.Fatalf("content blocks = %#v", blocks)
+	}
+	attachmentBlock := mapValue(blocks[0])
+	if asInt(attachmentBlock["block_type"]) != 10052 {
+		t.Fatalf("attachment block = %#v", attachmentBlock)
+	}
+	attachmentBlockContent := mapValue(attachmentBlock["content"])
+	attachments := mapValue(attachmentBlockContent["attachment_block"])["attachments"].([]any)
+	attachment := mapValue(attachments[0])
+	image := mapValue(attachment["image"])
+	imageOri := mapValue(image["image_ori"])
+	if asInt(attachment["type"]) != 1 || image["uri"] != "tos/first-frame" || imageOri["url"] != "https://cdn.example/first-frame.png" || asInt(imageOri["width"]) != 2 || asInt(imageOri["height"]) != 3 {
+		t.Fatalf("attachment = %#v", attachment)
+	}
+	if asInt(mapValue(blocks[1])["block_type"]) != 10000 || !strings.Contains(fmtString(mapValue(blocks[1]), "content", "text_block", "text"), "首帧参考") {
+		t.Fatalf("text block = %#v", blocks[1])
+	}
+}
+
+func TestExecuteVideoRejectsFirstFrameOnOtherModels(t *testing.T) {
+	if err := configure(nil); err != nil {
+		t.Fatal(err)
+	}
+	sender := &sequenceSender{}
+	req := pluginapi.ExecutorRequest{
+		Model:       "seedance-2.0-mini",
+		Format:      "openai",
+		Payload:     []byte(`{"model":"seedance-2.0-mini","confirm":true,"messages":[{"role":"user","content":[{"type":"text","text":"walk"},{"type":"image_url","image_url":{"url":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAADCAIAAAA2iEnWAAAAD0lEQVR4nGNg+M8AQigUAD7WBfvYlYOaAAAAAElFTkSuQmCC"}}]}]}`),
+		StorageJSON: videoCredentialJSON(t),
+	}
+	if _, err := executeVideo(req, sender); err == nil || !strings.Contains(err.Error(), "seedance-2.0-fast only") {
+		t.Fatalf("error = %v", err)
+	}
+	if len(sender.requests) != 0 {
+		t.Fatalf("rejected request reached upstream: %#v", sender.requests)
+	}
+}
+
 func TestParseDoubaoAgentStreamError(t *testing.T) {
 	raw := []byte("event: STREAM_ERROR\ndata: {\"error_code\":710022004,\"error_msg\":\"rate limited\"}\n\n")
 	_, err := parseDoubaoAgentResponse(raw)

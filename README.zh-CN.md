@@ -144,7 +144,10 @@ OAuth 发起和轮询使用 CPA 原生受认证管理 API，公共插件资源�
 }
 ```
 
-当前为文生视频。插件会先调用 `/samantha/skill/pack` 获取账号实际可用的模型，
+`seedance-2.0-fast` 支持单张首帧图生视频：OpenAI Chat 请求的 `content` 可包含
+`{"type":"image_url","image_url":{"url":"data:image/png;base64,..."}}`。插件将图片上传到
+豆包会话，以 `attachment_block` 随 Fast 视频消息提交；图片须为 PNG/JPEG，最大 5 MiB。
+其他视频模型仍为文生视频。插件会先调用 `/samantha/skill/pack` 获取账号实际可用的模型，
 校验请求模型后，提交网页操作栏使用的顶层 `chat_ability` 对象：
 
 ```json
@@ -160,7 +163,7 @@ OAuth 发起和轮询使用 CPA 原生受认证管理 API，公共插件资源�
 | --- | --- | --- |
 | `doubao-video` | 账号默认模型 | 当前通常是 `seedance_v2.0_mini` |
 | `seedance-2.0` | `seedance_v2.0_std` | 需要增强订阅；未开通会返回上游错误 |
-| `seedance-2.0-fast` | `seedance_v2.0` | 通常无需增强订阅 |
+| `seedance-2.0-fast` | 会话 Fast 选项 | 支持首帧图生视频 |
 | `seedance-2.0-mini` | `seedance_v2.0_mini` | 默认、通常无需增强订阅 |
 | `seedance-2.5` | 服务端下发 | 仅当账号的实际 SkillPack 提供时可用 |
 

@@ -119,7 +119,7 @@ func videoModelLabel(model string) string {
 	}
 }
 
-func buildVideoPayload(prompt, ratio, duration, modelValue, modelLabel, resolution string) map[string]any {
+func buildVideoPayload(prompt, ratio, duration, modelValue, modelLabel, resolution string, attachments ...map[string]any) map[string]any {
 	prompt = strings.TrimSpace(prompt)
 	ratio = strings.TrimSpace(ratio)
 	if ratio == "" {
@@ -147,6 +147,9 @@ func buildVideoPayload(prompt, ratio, duration, modelValue, modelLabel, resoluti
 		modelValue = "seedance_v2.0_mini"
 	}
 	text := fmt.Sprintf("生成视频：%s，%ds，%s", prompt, seconds, resolution)
+	if len(attachments) > 0 {
+		text += "\n首帧参考：使用本条消息附加的图片作为视频首帧。"
+	}
 	abilityParam := string(mustJSON(map[string]any{
 		"ratio":      ratio,
 		"model":      modelValue,
@@ -161,6 +164,27 @@ func buildVideoPayload(prompt, ratio, duration, modelValue, modelLabel, resoluti
 	messageID := randomUUID()
 	localConversationID := "local_" + strings.ReplaceAll(randomUUID(), "-", "")[:16]
 	now := time.Now()
+	contentBlocks := make([]any, 0, len(attachments)+1)
+	for _, attachment := range attachments {
+		contentBlocks = append(contentBlocks, videoAttachmentBlock(attachment))
+	}
+	contentBlocks = append(contentBlocks, map[string]any{
+		"block_type": 10000,
+		"content": map[string]any{
+			"text_block": map[string]any{
+				"text":          text,
+				"icon_url":      "",
+				"icon_url_dark": "",
+				"summary":       "",
+			},
+			"pc_event_block": "",
+		},
+		"block_id":      randomUUID(),
+		"parent_id":     "",
+		"meta_info":     []any{},
+		"extra_info":    map[string]any{},
+		"append_fields": []any{},
+	})
 	return map[string]any{
 		"client_meta": map[string]any{
 			"local_conversation_id": localConversationID,
@@ -176,23 +200,7 @@ func buildVideoPayload(prompt, ratio, duration, modelValue, modelLabel, resoluti
 		},
 		"messages": []any{map[string]any{
 			"local_message_id": messageID,
-			"content_block": []any{map[string]any{
-				"block_type": 10000,
-				"content": map[string]any{
-					"text_block": map[string]any{
-						"text":          text,
-						"icon_url":      "",
-						"icon_url_dark": "",
-						"summary":       "",
-					},
-					"pc_event_block": "",
-				},
-				"block_id":      randomUUID(),
-				"parent_id":     "",
-				"meta_info":     []any{},
-				"extra_info":    map[string]any{},
-				"append_fields": []any{},
-			}},
+			"content_block":    contentBlocks,
 			"message_status": 0,
 		}},
 		"option": map[string]any{
@@ -837,8 +845,16 @@ func doVideoRequest(c credential, params url.Values, body []byte, sender httpSen
 	return resp, nil
 }
 
-func generateDoubaoAgentVideo(c credential, prompt, ratio, duration, modelValue, modelLabel, resolution string, sender httpSender) (doubaoVideoResult, error) {
-	payload := buildVideoPayload(prompt, ratio, duration, modelValue, modelLabel, resolution)
+func generateDoubaoAgentVideo(c credential, prompt, ratio, duration, modelValue, modelLabel, resolution string, firstFrame *videoFirstFrame, sender httpSender) (doubaoVideoResult, error) {
+	var attachments []map[string]any
+	if firstFrame != nil {
+		attachment, err := uploadVideoFirstFrame(c, firstFrame, sender)
+		if err != nil {
+			return doubaoVideoResult{}, err
+		}
+		attachments = append(attachments, attachment)
+	}
+	payload := buildVideoPayload(prompt, ratio, duration, modelValue, modelLabel, resolution, attachments...)
 	resp, err := doVideoRequest(c, videoAgentParams(c), mustJSON(payload), sender)
 	if err != nil {
 		return doubaoVideoResult{}, err
@@ -1153,8 +1169,19 @@ func runVideo(req pluginapi.ExecutorRequest, sender httpSender) (string, doubaoV
 	}
 	duration := videoDurationFromPayload(prompt, req.Payload)
 	model := canonicalVideoModel(req.Model)
+	firstFrame, err := extractVideoFirstFrame(req.Payload)
+	if err != nil {
+		return "", doubaoVideoResult{}, pluginabi.NewError("invalid_request", err.Error(), http.StatusBadRequest)
+	}
+	if firstFrame != nil && model != "seedance-2.0-fast" {
+		return "", doubaoVideoResult{}, pluginabi.NewError("invalid_request", "first-frame image-to-video currently supports seedance-2.0-fast only", http.StatusBadRequest)
+	}
 	if !confirmed {
-		result := doubaoVideoResult{Plan: true, Model: model, Text: planVideo(prompt, ratio, duration, model)}
+		text := planVideo(prompt, ratio, duration, model)
+		if firstFrame != nil {
+			text = strings.Replace(text, "\n\n回复“确认生成”", "\n- 参考图：1 张（首帧）\n\n回复“确认生成”", 1)
+		}
+		result := doubaoVideoResult{Plan: true, Model: model, Text: text}
 		return result.Text, result, nil
 	}
 	if _, busy, infoErr := fetchVideoGenInfo(c, sender); infoErr == nil && busy {
@@ -1171,7 +1198,7 @@ func runVideo(req pluginapi.ExecutorRequest, sender httpSender) (string, doubaoV
 		modelLabel = videoModelLabel(model)
 	}
 	setVideoTaskPhase(req.AuthID, "generating")
-	result, err := generateDoubaoAgentVideo(c, prompt, ratio, duration, selection.Value, modelLabel, resolution, sender)
+	result, err := generateDoubaoAgentVideo(c, prompt, ratio, duration, selection.Value, modelLabel, resolution, firstFrame, sender)
 	if err != nil {
 		if videoAuthFailure(err) {
 			setVideoCooldown(req.AuthID, time.Now().Add(10*time.Minute), "需要重新登录或通过验证")

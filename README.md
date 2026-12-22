@@ -162,7 +162,12 @@ response.
 }
 ```
 
-The current flow is text-to-video. The plugin calls `/samantha/skill/pack` to
+`seedance-2.0-fast` supports one first-frame image. An OpenAI Chat `content`
+array may include
+`{"type":"image_url","image_url":{"url":"data:image/png;base64,..."}}`; the
+plugin uploads it to the Doubao session and sends it as an `attachment_block`
+with the Fast video message. Images must be PNG/JPEG and at most 5 MiB. Other
+video models remain text-to-video. The plugin calls `/samantha/skill/pack` to
 resolve the account's real model options, validates the requested model, and
 submits the same top-level `chat_ability` object the web action bar uses:
 
@@ -180,7 +185,7 @@ The plugin never silently switches to an unrequested model:
 | --- | --- | --- |
 | `doubao-video` | account default | Currently usually `seedance_v2.0_mini` |
 | `seedance-2.0` | `seedance_v2.0_std` | Requires an enhanced subscription |
-| `seedance-2.0-fast` | `seedance_v2.0` | Usually available without the enhancement |
+| `seedance-2.0-fast` | session Fast option | Supports first-frame image-to-video |
 | `seedance-2.0-mini` | `seedance_v2.0_mini` | Default, usually available |
 | `seedance-2.5` | from SkillPack | Only when the account actually exposes it |
 
