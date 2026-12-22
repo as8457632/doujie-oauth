@@ -562,7 +562,7 @@ func conversationVideoResponse(conversationID string, videoURL string) []byte {
 				"video": map[string]any{
 					"vid":         "vid-returned",
 					"duration":    4.065,
-					"video_model": mustJSON(videoModel),
+					"video_model": string(mustJSON(videoModel)),
 				},
 			},
 		}},
