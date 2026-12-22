@@ -544,6 +544,105 @@ func TestExecuteVideoRejectsFirstFrameOnOtherModels(t *testing.T) {
 	}
 }
 
+func conversationVideoResponse(conversationID string, videoURL string) []byte {
+	videoModel := map[string]any{
+		"video_id": "vid-returned",
+		"video_list": map[string]any{
+			"video_1": map[string]any{
+				"main_url": base64.StdEncoding.EncodeToString([]byte(videoURL)),
+				"vwidth":   1280,
+				"vheight":  720,
+			},
+		},
+	}
+	blockContent := map[string]any{
+		"media": []any{map[string]any{
+			"creation": map[string]any{
+				"id": "creation-returned",
+				"video": map[string]any{
+					"vid":         "vid-returned",
+					"duration":    4.065,
+					"video_model": mustJSON(videoModel),
+				},
+			},
+		}},
+	}
+	messageContent := mustJSON([]any{map[string]any{
+		"block_type": 10084,
+		"content":    mustJSON(blockContent),
+	}})
+	raw, _ := json.Marshal(map[string]any{
+		"code": 0,
+		"data": map[string]any{
+			"conversation_id": conversationID,
+			"message_map": map[string]any{
+				"group": []any{map[string]any{"index": 12, "content": string(messageContent)}},
+			},
+		},
+	})
+	return raw
+}
+
+func TestExecuteVideoFastRetrievesReturnedVideo(t *testing.T) {
+	if err := configure(nil); err != nil {
+		t.Fatal(err)
+	}
+	sender := &sequenceSender{responses: []pluginapi.HTTPResponse{{
+		StatusCode: http.StatusOK,
+		Body:       conversationVideoResponse("conv-existing", "https://cdn.example/returned.mp4"),
+	}}}
+	req := pluginapi.ExecutorRequest{
+		Model:       "seedance-2.0-fast",
+		Format:      "openai",
+		Payload:     []byte(`{"model":"seedance-2.0-fast","retrieve_only":true,"conversation_id":"conv-existing"}`),
+		StorageJSON: videoCredentialJSON(t),
+	}
+	resp, err := executeVideo(req, sender)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sender.requests) != 1 || !strings.Contains(sender.requests[0].URL, "/alice/conversation/latest_messagelist") {
+		t.Fatalf("retrieve requests = %#v", sender.requests)
+	}
+	if strings.Contains(sender.requests[0].URL, "/chat/completion") || !strings.Contains(string(sender.requests[0].Body), `"conversation_id":"conv-existing"`) {
+		t.Fatalf("retrieve request submitted generation: %#v", sender.requests[0])
+	}
+	if !strings.Contains(string(resp.Payload), "https://cdn.example/returned.mp4") || resp.Metadata["video_count"] != 1 {
+		t.Fatalf("retrieve response = %s metadata=%#v", resp.Payload, resp.Metadata)
+	}
+}
+
+func TestExecuteVideoFastPollsConversationAfterAck(t *testing.T) {
+	if err := configure(nil); err != nil {
+		t.Fatal(err)
+	}
+	ack := []byte("event: SSE_ACK\ndata: {\"ack_client_meta\":{\"conversation_id\":\"conv-ack\",\"last_section_id\":\"section-1\",\"msg_cursor\":2}}\n\nevent: STREAM_CHUNK\ndata: {\"patch_op\":[{\"patch_value\":{\"content_block\":[{\"content\":{\"text_block\":{\"text\":\"视频正在生成中\"}}}]}}]}\n\n")
+	sender := &sequenceSender{responses: []pluginapi.HTTPResponse{
+		{StatusCode: http.StatusOK, Body: []byte(`{"code":0,"data":{"remain_count":9,"has_generating_task":false}}`)},
+		videoSkillPackResponse(),
+		{StatusCode: http.StatusOK, Body: ack},
+		{StatusCode: http.StatusOK, Body: ack},
+		{StatusCode: http.StatusOK, Body: conversationVideoResponse("conv-ack", "https://cdn.example/ack-returned.mp4")},
+		{StatusCode: http.StatusOK, Body: []byte(`{"code":0,"data":{"remain_count":8,"has_generating_task":false}}`)},
+	}}
+	req := pluginapi.ExecutorRequest{
+		Model:       "seedance-2.0-fast",
+		Format:      "openai",
+		Payload:     []byte(`{"model":"seedance-2.0-fast","confirm":true,"messages":[{"role":"user","content":"a walking hero"}]}`),
+		StorageJSON: videoCredentialJSON(t),
+	}
+	resp, err := executeVideo(req, sender)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sender.requests) != 6 || !strings.Contains(string(resp.Payload), "https://cdn.example/ack-returned.mp4") {
+		t.Fatalf("response=%s requests=%#v", resp.Payload, sender.requests)
+	}
+	if !strings.Contains(sender.requests[4].URL, "/alice/conversation/latest_messagelist") {
+		t.Fatalf("video was not retrieved from the same conversation: %s", sender.requests[4].URL)
+	}
+}
+
 func TestParseDoubaoAgentStreamError(t *testing.T) {
 	raw := []byte("event: STREAM_ERROR\ndata: {\"error_code\":710022004,\"error_msg\":\"rate limited\"}\n\n")
 	_, err := parseDoubaoAgentResponse(raw)

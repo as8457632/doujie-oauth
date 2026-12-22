@@ -32,6 +32,7 @@ type generatedVideo struct {
 	Width    int
 	Height   int
 	Duration float64
+	VID      string
 }
 
 type doubaoVideoResult struct {
@@ -886,6 +887,15 @@ func generateDoubaoAgentVideo(c credential, prompt, ratio, duration, modelValue,
 			result.Text = confirmed.Text
 		}
 	}
+	if len(result.Videos) == 0 && strings.TrimSpace(result.ConversationID) != "" {
+		retrieved, retrieveErr := retrieveConversationVideo(c, result.ConversationID, sender)
+		if retrieveErr == nil && len(retrieved.Videos) > 0 {
+			result.Videos = append(result.Videos, retrieved.Videos...)
+			if retrieved.Vid != "" {
+				result.Vid = retrieved.Vid
+			}
+		}
+	}
 	if len(result.Videos) == 0 && strings.TrimSpace(result.Vid) != "" {
 		videos, playErr := resolveVideoPlayInfo(c, result.Vid, sender)
 		if playErr == nil {
@@ -1053,6 +1063,7 @@ func videosFromModelValue(value any, cover string) []generatedVideo {
 			Width:    asInt(info["vwidth"]),
 			Height:   asInt(info["vheight"]),
 			Duration: 0,
+			VID:      videoValueString(model["video_id"]),
 		})
 	}
 	return out
@@ -1158,6 +1169,9 @@ func runVideo(req pluginapi.ExecutorRequest, sender httpSender) (string, doubaoV
 		return "", doubaoVideoResult{}, err
 	}
 	defer releaseVideoTask(req.AuthID)
+	if conversationID := retrieveOnlyConversationID(req.Payload); conversationID != "" {
+		return runVideoRetrieveOnly(req, c, conversationID, sender)
+	}
 	format := formatOf(req)
 	prompt, confirmed, err := extractVideoRequest(format, req.Payload)
 	if err != nil {
