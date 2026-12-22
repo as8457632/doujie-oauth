@@ -587,6 +587,9 @@ func TestExecuteVideoFastRetrievesReturnedVideo(t *testing.T) {
 	if err := configure(nil); err != nil {
 		t.Fatal(err)
 	}
+	oldDelay, oldAttempts := videoRetrievePollDelay, videoRetrievePollAttempts
+	videoRetrievePollDelay, videoRetrievePollAttempts = time.Millisecond, 2
+	defer func() { videoRetrievePollDelay, videoRetrievePollAttempts = oldDelay, oldAttempts }()
 	sender := &sequenceSender{responses: []pluginapi.HTTPResponse{{
 		StatusCode: http.StatusOK,
 		Body:       conversationVideoResponse("conv-existing", "https://cdn.example/returned.mp4"),
@@ -616,6 +619,9 @@ func TestExecuteVideoFastPollsConversationAfterAck(t *testing.T) {
 	if err := configure(nil); err != nil {
 		t.Fatal(err)
 	}
+	oldDelay, oldAttempts := videoRetrievePollDelay, videoRetrievePollAttempts
+	videoRetrievePollDelay, videoRetrievePollAttempts = time.Millisecond, 2
+	defer func() { videoRetrievePollDelay, videoRetrievePollAttempts = oldDelay, oldAttempts }()
 	ack := []byte("event: SSE_ACK\ndata: {\"ack_client_meta\":{\"conversation_id\":\"conv-ack\",\"last_section_id\":\"section-1\",\"msg_cursor\":2}}\n\nevent: STREAM_CHUNK\ndata: {\"patch_op\":[{\"patch_value\":{\"content_block\":[{\"content\":{\"text_block\":{\"text\":\"视频正在生成中\"}}}]}}]}\n\n")
 	sender := &sequenceSender{responses: []pluginapi.HTTPResponse{
 		{StatusCode: http.StatusOK, Body: []byte(`{"code":0,"data":{"remain_count":9,"has_generating_task":false}}`)},
